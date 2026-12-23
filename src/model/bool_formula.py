@@ -1,12 +1,42 @@
-from dataclasses import dataclass
-from typing import Mapping, Tuple
+from typing import Iterable, List, Mapping, Set
+from itertools import product
+
+from util import flatten
 
 TruthAssignment = Mapping[str, bool]
 
 
-@dataclass(frozen=True)
 class BoolFormula:
+    def simplify(self) -> BoolFormula:
+        return self
+
+    def simplify_fully(self) -> BoolFormula:
+        out = self
+
+        while True:
+            new_out = out.simplify()
+            if new_out == out:
+                return out
+
+            out = new_out
+
+    def _cnf_step(self) -> BoolFormula:
+        raise NotImplementedError("method not implemented by subclass")
+
+    def to_cnf(self) -> BoolFormula:
+        out = self
+
+        while True:
+            new_out = out._cnf_step()
+            if new_out == out:
+                return out.simplify_fully()
+
+            out = new_out
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
+        raise NotImplementedError("method not implemented by subclass")
+
+    def precedence(self) -> int:
         raise NotImplementedError("method not implemented by subclass")
 
     def __len__(self):
@@ -16,10 +46,10 @@ class BoolFormula:
         return Not(self)
 
     def __and__(self, other: BoolFormula):
-        return And((self, other))
+        return And(self, other)
 
     def __or__(self, other: BoolFormula):
-        return Or((self, other))
+        return Or(self, other)
 
     def eq(self, other: BoolFormula):
         return Equiv(self, other)
@@ -27,24 +57,34 @@ class BoolFormula:
     def __rshift__(self, other: BoolFormula):
         return Implies(self, other)
 
-    def __inner_str__(self):
+    def __inner_str__(self, outer: BoolFormula):
         """Formats this formula for use in another formatted formula"""
-        raise NotImplementedError("method not implemented by subclass")
+
+        out = str(self)
+        if self.precedence() <= outer.precedence():
+            out = "(" + out + ")"
+
+        return out
 
 
-@dataclass(frozen=True)
 class T(BoolFormula):
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return self
+
+    def _cnf_step(self) -> BoolFormula:
+        return self
+
+    def precedence(self) -> int:
+        return 99
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, T)
 
     def __len__(self):
         return 1
 
     def __str__(self) -> str:
         return "TRUE"
-
-    def __inner_str__(self):
-        return str(self)
 
     def __repr__(self) -> str:
         return "T()"
@@ -53,19 +93,24 @@ class T(BoolFormula):
         return hash(T)
 
 
-@dataclass(frozen=True)
 class F(BoolFormula):
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return self
+
+    def _cnf_step(self) -> BoolFormula:
+        return self
+
+    def precedence(self) -> int:
+        return 99
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, F)
 
     def __len__(self):
         return 1
 
     def __str__(self) -> str:
         return "FALSE"
-
-    def __inner_str__(self):
-        return str(self)
 
     def __repr__(self) -> str:
         return "F()"
@@ -74,21 +119,29 @@ class F(BoolFormula):
         return hash(F)
 
 
-@dataclass(frozen=True)
 class Var(BoolFormula):
-    name: str
+    def __init__(self, name: str) -> None:
+        super().__init__()
+
+        self.name = name
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return T() if ass[self.name] else F()
+
+    def _cnf_step(self) -> BoolFormula:
+        return self
+
+    def precedence(self) -> int:
+        return 99
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, Var) and value.name == self.name
 
     def __len__(self):
         return 1
 
     def __str__(self) -> str:
         return self.name
-
-    def __inner_str__(self):
-        return str(self)
 
     def __repr__(self) -> str:
         return f"Var({repr(self.name)})"
@@ -97,24 +150,52 @@ class Var(BoolFormula):
         return hash(Var) ^ hash(self.name) << 1
 
 
-@dataclass(frozen=True)
 class UnaryBoolOperation(BoolFormula):
-    operand: BoolFormula
+    __match_args__ = ("operand",)
+
+    def __init__(self, operand: BoolFormula) -> None:
+        super().__init__()
+
+        self.operand = operand
 
     def __len__(self):
         return 1 + len(self.operand)
 
-    def __inner_str__(self):
-        return f"({str(self)})"
 
-
-@dataclass(frozen=True)
 class Not(UnaryBoolOperation):
+    __match_args__ = ("operand",)
+
+    def simplify(self) -> BoolFormula:
+        match self.operand:
+            case Not(f):
+                return f
+            case T():
+                return F()
+            case F():
+                return T()
+
+        return Not(self.operand.simplify())
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return Not(self.operand.assign_vars(ass))
 
+    def _cnf_step(self) -> BoolFormula:
+        match self.operand:
+            case And(ops):
+                return Or(Not(o) for o in ops)._cnf_step()
+            case Or(ops):
+                return And(Not(o) for o in ops)._cnf_step()
+
+        return Not(self.operand._cnf_step())
+
+    def precedence(self) -> int:
+        return 4
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, Not) and value.operand == self.operand
+
     def __str__(self) -> str:
-        return f"!{self.operand.__inner_str__()}"
+        return "~" + self.operand.__inner_str__(self)
 
     def __repr__(self) -> str:
         return f"Not({repr(self.operand)})"
@@ -123,25 +204,54 @@ class Not(UnaryBoolOperation):
         return hash(Not) ^ hash(self.operand) << 1
 
 
-@dataclass(frozen=True)
 class BinaryBoolOperation(BoolFormula):
-    lhs_operand: BoolFormula
-    rhs_operand: BoolFormula
+    __match_args__ = ("lhs_operand", "rhs_operand")
 
-    def __inner_str__(self):
-        return f"({str(self)})"
+    def __init__(self, lhs_operand: BoolFormula, rhs_operand: BoolFormula) -> None:
+        super().__init__()
+
+        self.lhs_operand = lhs_operand
+        self.rhs_operand = rhs_operand
 
     def __len__(self):
         return 1 + len(self.lhs_operand) + len(self.rhs_operand)
 
 
-@dataclass(frozen=True)
 class Implies(BinaryBoolOperation):
+    __match_args__ = ("lhs_operand", "rhs_operand")
+
+    def simplify(self) -> BoolFormula:
+        if self.lhs_operand == self.rhs_operand:
+            return T()
+
+        match self.lhs_operand, self.rhs_operand:
+            case F(), _:  # vacuous truth
+                return T()
+            case _, T():  # always true
+                return T()
+            case T(), F():  # F() can never be true
+                return F()
+
+        return Implies(self.lhs_operand.simplify(), self.rhs_operand.simplify())
+
+    def _cnf_step(self) -> BoolFormula:
+        return (~self.lhs_operand | self.rhs_operand)._cnf_step()
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
-        return Implies(self.lhs_operand.assign_vars(ass), self.rhs_operand.assign_vars(ass))
+        return self.lhs_operand.assign_vars(ass) >> self.rhs_operand.assign_vars(ass)
+
+    def precedence(self) -> int:
+        return 1
+
+    def __eq__(self, value: object) -> bool:
+        return (
+            isinstance(value, Implies)
+            and value.lhs_operand == self.lhs_operand
+            and value.rhs_operand == self.rhs_operand
+        )
 
     def __str__(self) -> str:
-        return f"{self.lhs_operand.__inner_str__()} => {self.rhs_operand.__inner_str__()}"
+        return self.lhs_operand.__inner_str__(self) + " => " + self.rhs_operand.__inner_str__(self)
 
     def __repr__(self) -> str:
         return f"Implies({repr(self.lhs_operand)}, {repr(self.rhs_operand)})"
@@ -150,13 +260,37 @@ class Implies(BinaryBoolOperation):
         return hash(Implies) ^ hash(self.lhs_operand) << 1 ^ hash(self.rhs_operand) << 2
 
 
-@dataclass(frozen=True)
 class Equiv(BinaryBoolOperation):
+    __match_args__ = ("lhs_operand", "rhs_operand")
+
+    def simplify(self) -> BoolFormula:
+        if self.lhs_operand == self.rhs_operand:
+            return T()
+
+        match self.lhs_operand, self.rhs_operand:
+            case T(), F():
+                return F()
+            case F(), T():
+                return F()
+
+        return Equiv(self.lhs_operand.simplify(), self.rhs_operand.simplify())
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return Equiv(self.lhs_operand.assign_vars(ass), self.rhs_operand.assign_vars(ass))
 
+    def _cnf_step(self) -> BoolFormula:
+        return ((self.lhs_operand >> self.rhs_operand) & (self.rhs_operand >> self.lhs_operand))._cnf_step()
+
+    def precedence(self) -> int:
+        return 0
+
+    def __eq__(self, value: object) -> bool:
+        return (
+            isinstance(value, Equiv) and value.lhs_operand == self.lhs_operand and value.rhs_operand == self.rhs_operand
+        )
+
     def __str__(self) -> str:
-        return f"{self.lhs_operand.__inner_str__()} <=> {self.rhs_operand.__inner_str__()}"
+        return self.lhs_operand.__inner_str__(self) + "  <=>  " + self.rhs_operand.__inner_str__(self)
 
     def __repr__(self) -> str:
         return f"Equiv({repr(self.lhs_operand)}, {repr(self.rhs_operand)})"
@@ -165,27 +299,63 @@ class Equiv(BinaryBoolOperation):
         return hash(Equiv) ^ hash(self.lhs_operand) << 1 ^ hash(self.rhs_operand) << 2
 
 
-@dataclass(frozen=True)
-class BoolOperation(BoolFormula):
-    operands: Tuple[BoolFormula, ...]
+class CommutativeBoolOperation(BoolFormula):
+    __match_args__ = ("operands",)
 
-    def __post_init__(self):
+    def __init__(self, *operands: BoolFormula | Iterable[BoolFormula]) -> None:
+        super().__init__()
+
+        self.operands = tuple(sorted(flatten(operands), key=hash))
         assert len(self.operands) >= 2
-
-    def __inner_str__(self):
-        return f"({str(self)})"
 
     def __len__(self):
         return 1 + sum(map(len, self.operands))
 
 
-@dataclass(frozen=True)
-class And(BoolOperation):
+class And(CommutativeBoolOperation):
+    __match_args__ = ("operands",)
+
+    def simplify(self) -> BoolFormula:
+        operands: Set[BoolFormula] = set()
+
+        for o in self.operands:
+            o = o.simplify()
+
+            if isinstance(o, F):
+                return F()
+
+            not_o = Not(o).simplify()
+            if not_o in operands:
+                return F()
+            elif isinstance(o, And):
+                operands.update(o.operands)
+            elif not isinstance(o, T):
+                operands.add(o)
+
+        return operands.pop() if len(operands) == 1 else And(operands)
+
+    def _cnf_step(self) -> BoolFormula:
+        clauses: List[BoolFormula] = []
+        for o in self.operands:
+            cnf = o._cnf_step()
+            if isinstance(cnf, And):
+                clauses.extend(cnf.operands)
+            else:
+                clauses.append(cnf)
+
+        return clauses[0] if len(clauses) == 1 else And(clauses)
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
-        return And(tuple(map(lambda o: o.assign_vars(ass), self.operands)))
+        return And(o.assign_vars(ass) for o in self.operands)
+
+    def precedence(self) -> int:
+        return 3
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, And) and value.operands == self.operands
 
     def __str__(self) -> str:
-        return " & ".join(map(lambda o: o.__inner_str__(), self.operands))
+        return " & ".join(o.__inner_str__(self) for o in self.operands)
 
     def __repr__(self) -> str:
         return f"And({repr(self.operands)})"
@@ -194,13 +364,55 @@ class And(BoolOperation):
         return hash(And) ^ hash(self.operands) << 1
 
 
-@dataclass(frozen=True)
-class Or(BoolOperation):
+class Or(CommutativeBoolOperation):
+    __match_args__ = ("operands",)
+
+    def simplify(self) -> BoolFormula:
+        operands: Set[BoolFormula] = set()
+
+        for o in self.operands:
+            o = o.simplify()
+
+            if isinstance(o, T):
+                return T()
+
+            not_o = Not(o).simplify()
+            if not_o in operands:
+                return T()
+            elif isinstance(o, Or):
+                operands.update(o.operands)
+            elif not isinstance(o, F):
+                operands.add(o)
+
+        return operands.pop() if len(operands) == 1 else Or(operands)
+
+    def _cnf_step(self) -> BoolFormula:
+        cnf_ops = [o._cnf_step() for o in self.operands]
+        conjunct_lists = [list(op.operands) if isinstance(op, And) else [op] for op in cnf_ops]
+
+        clauses: List[BoolFormula] = []
+        for combo in product(*conjunct_lists):
+            disjuncts: List[BoolFormula] = []
+            for item in combo:
+                if isinstance(item, Or):
+                    disjuncts.extend(item.operands)
+                else:
+                    disjuncts.append(item)
+            clauses.append(Or(disjuncts) if len(disjuncts) > 1 else disjuncts[0])
+
+        return And(clauses) if len(clauses) > 1 else clauses[0]
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
-        return Or(tuple(map(lambda o: o.assign_vars(ass), self.operands)))
+        return Or(map(lambda o: o.assign_vars(ass), self.operands))
+
+    def precedence(self) -> int:
+        return 2
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, Or) and value.operands == self.operands
 
     def __str__(self) -> str:
-        return " | ".join(map(lambda o: o.__inner_str__(), self.operands))
+        return " | ".join(o.__inner_str__(self) for o in self.operands)
 
     def __repr__(self) -> str:
         return f"Or({repr(self.operands)})"
