@@ -7,7 +7,7 @@ if __name__ == "__main__":
     d = Var("d")
     e = Var("e")
 
-    f = ((a & b) >> c).eq(d) | e | F()
+    f = ((a & b & True) >> c).eq(d) | e | False
     print(f)
 
     f = f.to_cnf()

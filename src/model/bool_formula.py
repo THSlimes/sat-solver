@@ -45,16 +45,27 @@ class BoolFormula:
     def __invert__(self):
         return Not(self)
 
-    def __and__(self, other: BoolFormula):
+    def __and__(self, other: BoolFormula | bool):
+        if isinstance(other, bool):
+            return self & from_bool(other)
+
         return And(self, other)
 
-    def __or__(self, other: BoolFormula):
+    def __or__(self, other: BoolFormula | bool):
+        if isinstance(other, bool):
+            return self | from_bool(other)
         return Or(self, other)
 
-    def eq(self, other: BoolFormula):
+    def eq(self, other: BoolFormula | bool):
+        if isinstance(other, bool):
+            return self.eq(from_bool(other))
+
         return Equiv(self, other)
 
-    def __rshift__(self, other: BoolFormula):
+    def __rshift__(self, other: BoolFormula | bool):
+        if isinstance(other, bool):
+            return self >> from_bool(other)
+
         return Implies(self, other)
 
     def __inner_str__(self, outer: BoolFormula):
@@ -117,6 +128,10 @@ class F(BoolFormula):
 
     def __hash__(self) -> int:
         return hash(F)
+
+
+def from_bool(b: bool):
+    return T() if b else F()
 
 
 class Var(BoolFormula):
