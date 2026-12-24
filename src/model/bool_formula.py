@@ -1,4 +1,4 @@
-from typing import Iterable, List, Mapping, Set
+from typing import Iterable, Iterator, List, Mapping, Set
 from itertools import product
 
 from util import flatten
@@ -34,6 +34,12 @@ class BoolFormula:
             out = new_out
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
+        raise NotImplementedError("method not implemented by subclass")
+
+    def eval(self, ass: TruthAssignment) -> bool:
+        raise NotImplementedError("method not implemented by subclass")
+
+    def vars(self) -> Iterator[Var]:
         raise NotImplementedError("method not implemented by subclass")
 
     def precedence(self) -> int:
@@ -85,6 +91,12 @@ class T(BoolFormula):
     def _cnf_step(self) -> BoolFormula:
         return self
 
+    def eval(self, ass: TruthAssignment) -> bool:
+        return True
+
+    def vars(self) -> Iterator[Var]:
+        yield from ()
+
     def precedence(self) -> int:
         return 99
 
@@ -111,6 +123,12 @@ class F(BoolFormula):
     def _cnf_step(self) -> BoolFormula:
         return self
 
+    def eval(self, ass: TruthAssignment) -> bool:
+        return False
+
+    def vars(self) -> Iterator[Var]:
+        yield from ()
+
     def precedence(self) -> int:
         return 99
 
@@ -135,16 +153,24 @@ def from_bool(b: bool):
 
 
 class Var(BoolFormula):
+    __match_args__ = ("name",)
+
     def __init__(self, name: str) -> None:
         super().__init__()
 
         self.name = name
 
+    def _cnf_step(self) -> BoolFormula:
+        return self
+
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return T() if ass[self.name] else F()
 
-    def _cnf_step(self) -> BoolFormula:
-        return self
+    def eval(self, ass: TruthAssignment) -> bool:
+        return ass[self.name]
+
+    def vars(self) -> Iterator[Var]:
+        yield self
 
     def precedence(self) -> int:
         return 99
@@ -173,6 +199,9 @@ class UnaryBoolOperation(BoolFormula):
 
         self.operand = operand
 
+    def vars(self) -> Iterator[Var]:
+        yield from self.operand.vars()
+
     def __len__(self):
         return 1 + len(self.operand)
 
@@ -191,9 +220,6 @@ class Not(UnaryBoolOperation):
 
         return Not(self.operand.simplify())
 
-    def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
-        return Not(self.operand.assign_vars(ass))
-
     def _cnf_step(self) -> BoolFormula:
         match self.operand:
             case And(ops):
@@ -202,6 +228,12 @@ class Not(UnaryBoolOperation):
                 return And(Not(o) for o in ops)._cnf_step()
 
         return Not(self.operand._cnf_step())
+
+    def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
+        return Not(self.operand.assign_vars(ass))
+
+    def eval(self, ass: TruthAssignment) -> bool:
+        return not self.operand.eval(ass)
 
     def precedence(self) -> int:
         return 4
@@ -227,6 +259,10 @@ class BinaryBoolOperation(BoolFormula):
 
         self.lhs_operand = lhs_operand
         self.rhs_operand = rhs_operand
+
+    def vars(self) -> Iterator[Var]:
+        yield from self.lhs_operand.vars()
+        yield from self.rhs_operand.vars()
 
     def __len__(self):
         return 1 + len(self.lhs_operand) + len(self.rhs_operand)
@@ -254,6 +290,9 @@ class Implies(BinaryBoolOperation):
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return self.lhs_operand.assign_vars(ass) >> self.rhs_operand.assign_vars(ass)
+
+    def eval(self, ass: TruthAssignment) -> bool:
+        return not self.lhs_operand.eval(ass) or self.rhs_operand.eval(ass)
 
     def precedence(self) -> int:
         return 1
@@ -296,6 +335,9 @@ class Equiv(BinaryBoolOperation):
     def _cnf_step(self) -> BoolFormula:
         return ((self.lhs_operand >> self.rhs_operand) & (self.rhs_operand >> self.lhs_operand))._cnf_step()
 
+    def eval(self, ass: TruthAssignment) -> bool:
+        return self.lhs_operand.eval(ass) == self.rhs_operand.eval(ass)
+
     def precedence(self) -> int:
         return 0
 
@@ -322,6 +364,10 @@ class CommutativeBoolOperation(BoolFormula):
 
         self.operands = tuple(sorted(flatten(operands), key=hash))
         assert len(self.operands) >= 2
+
+    def vars(self) -> Iterator[Var]:
+        for op in self.operands:
+            yield from op.vars()
 
     def __len__(self):
         return 1 + sum(map(len, self.operands))
@@ -362,6 +408,9 @@ class And(CommutativeBoolOperation):
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return And(o.assign_vars(ass) for o in self.operands)
+
+    def eval(self, ass: TruthAssignment) -> bool:
+        return all(op.eval(ass) for op in self.operands)
 
     def precedence(self) -> int:
         return 3
@@ -419,6 +468,9 @@ class Or(CommutativeBoolOperation):
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return Or(map(lambda o: o.assign_vars(ass), self.operands))
+
+    def eval(self, ass: TruthAssignment) -> bool:
+        return any(op.eval(ass) for op in self.operands)
 
     def precedence(self) -> int:
         return 2
