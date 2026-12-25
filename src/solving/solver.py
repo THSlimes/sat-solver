@@ -1,11 +1,19 @@
 from typing import Iterator, List, Set, Tuple
+from itertools import combinations, product
 
-from model.bool_formula import And, BoolFormula, Not, Or, TruthAssignment, Var
+from model.bool_formula import F, T, And, BoolFormula, Not, Or, TruthAssignment, Var
+from util import dict_union
 
 
 class Solver:
-    def solve(self, f: BoolFormula) -> TruthAssignment | None:
+    def solutions(self, f: BoolFormula) -> Iterator[TruthAssignment]:
         raise NotImplementedError("method not implemented by subclass")
+
+    def solve(self, f: BoolFormula) -> TruthAssignment | None:
+        try:
+            return next(self.solutions(f))
+        except:
+            return None
 
     def _all_assignments(self, f: BoolFormula) -> Iterator[TruthAssignment]:
         f_vars = tuple(f.vars())
@@ -20,44 +28,57 @@ class Solver:
 
 
 class NaiveSolver(Solver):
-    def solve(self, f: BoolFormula) -> TruthAssignment | None:
+    def solutions(self, f: BoolFormula) -> Iterator[TruthAssignment]:
         f = f.to_cnf()
 
         match f:
+            case T():
+                yield {}
+            case F():
+                yield from ()
             case Var(n):
-                return {n: True}
+                yield {n: True}
             case Not(Var(n)):
-                return {n: False}
+                yield {n: False}
             case Or(ops):
-                return self.solve(ops[0])
+                for i in range(1, len(ops) + 1):
+                    for comb in combinations(ops, i):
+                        out = {}
+                        for op in comb:
+                            op_ass = self.solve(op)
+                            assert op_ass is not None
+                            out.update(op_ass)
+
+                        yield out
             case _:
                 # brute-force strategy
                 for ass in self._all_assignments(f):
                     if f.eval(ass):
-                        return ass
-
-        return None
+                        yield ass
 
 
-class SmartSolver(Solver):
-    def _solve_clause_group(self, clauses: Set[BoolFormula]) -> TruthAssignment | None:
+class SmartSolver(NaiveSolver):
+    def _a(self, clauses: List[BoolFormula], given: TruthAssignment) -> Iterator[TruthAssignment]:
+        clauses = [c.assign_vars(given) for c in clauses]
+
         if len(clauses) == 1:
-            return self.solve(clauses.pop())
+            yield from super().solutions(clauses[0])
+        else:
+            fst, rest = clauses[0], clauses[1:]
+            for fst_ass in super().solutions(fst):
+                for rest_ass in self._a(rest, {**given, **fst_ass}):
+                    yield {**fst_ass, **rest_ass}
 
-        return NaiveSolver().solve(And(clauses))
+    def _clause_group_solutions(self, clauses: List[BoolFormula]) -> Iterator[TruthAssignment]:
+        clauses.sort(key=len)
+        yield from self._a(clauses, {})
 
-    def solve(self, f: BoolFormula) -> TruthAssignment | None:
+    def solutions(self, f: BoolFormula) -> Iterator[TruthAssignment]:
         f = f.to_cnf()
 
         match f:
-            case Var(n):
-                return {n: True}
-            case Not(Var(n)):
-                return {n: False}
-            case Or(ops):
-                return self.solve(ops[0])
             case And(ops):
-                groups: List[Tuple[Set[Var], Set[BoolFormula]]] = []
+                groups: List[Tuple[Set[Var], List[BoolFormula]]] = []
 
                 for op in ops:
                     op_vars = set(op.vars())
@@ -66,18 +87,13 @@ class SmartSolver(Solver):
                     for g_vars, g_formulas in groups:
                         if op_vars.intersection(g_vars):
                             g_vars.update(op_vars)
-                            g_formulas.add(op)
+                            g_formulas.append(op)
                             found = True
 
                     if not found:
-                        groups.append((op_vars, {op}))
+                        groups.append((op_vars, [op]))
 
-                total_ass: TruthAssignment = {}
-                for g_vars, g_formulas in groups:
-                    g_ass = self._solve_clause_group(g_formulas)
-                    if g_ass is None:
-                        return None  # at least one group is unsatisfiable
-
-                    total_ass.update(g_ass)
-
-                return total_ass
+                for groups_ass in product(*(self._clause_group_solutions(g_formulas) for _, g_formulas in groups)):
+                    yield dict_union(groups_ass)
+            case _:
+                yield from super().solutions(f)

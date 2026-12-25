@@ -1,5 +1,6 @@
 from model.bool_formula import Var
 from solving.solver import NaiveSolver, SmartSolver
+from util import dict_union
 
 if __name__ == "__main__":
     a = Var("a")
@@ -13,13 +14,15 @@ if __name__ == "__main__":
     i = Var("i")
     j = Var("j")
 
+    solver = NaiveSolver()
     solver = SmartSolver()
 
     # f = a >> b
+    f = (a | b) & (b | c)
     # f = a.eq(b)
     # f = ((a & b & True) >> c).eq(d) | e | False
     # f = ((a & b) >> (c | ~d)).eq((e & f & ~g) | (h >> (i | j)))
-    f = (a | b) & (b | c) & (d | e)
+    # f = (a | b) & (b | c) & (d | e)
     print(f)
 
     f = f.simplify_fully()
@@ -28,8 +31,5 @@ if __name__ == "__main__":
     f = f.to_cnf()
     print(f)
 
-    ass = solver.solve(f)
-    if ass is None:
-        print("unsatisfiable")
-    else:
-        print("satisfiable", ass)
+    for ass in solver.solutions(f):
+        print(ass)

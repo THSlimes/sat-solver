@@ -1,4 +1,4 @@
-from typing import Iterable, Iterator, List, Mapping, Set
+from typing import Iterable, List, Mapping, Set
 from itertools import product
 
 from util import flatten
@@ -39,8 +39,14 @@ class BoolFormula:
     def eval(self, ass: TruthAssignment) -> bool:
         raise NotImplementedError("method not implemented by subclass")
 
-    def vars(self) -> Iterator[Var]:
+    def _collect_vars(self, add_to: Set[Var]):
         raise NotImplementedError("method not implemented by subclass")
+
+    def vars(self) -> Set[Var]:
+        out: Set[Var] = set()
+        self._collect_vars(out)
+
+        return out
 
     def precedence(self) -> int:
         raise NotImplementedError("method not implemented by subclass")
@@ -94,8 +100,8 @@ class T(BoolFormula):
     def eval(self, ass: TruthAssignment) -> bool:
         return True
 
-    def vars(self) -> Iterator[Var]:
-        yield from ()
+    def _collect_vars(self, add_to: Set[Var]):
+        pass
 
     def precedence(self) -> int:
         return 99
@@ -126,8 +132,8 @@ class F(BoolFormula):
     def eval(self, ass: TruthAssignment) -> bool:
         return False
 
-    def vars(self) -> Iterator[Var]:
-        yield from ()
+    def _collect_vars(self, add_to: Set[Var]):
+        pass
 
     def precedence(self) -> int:
         return 99
@@ -164,13 +170,17 @@ class Var(BoolFormula):
         return self
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
-        return T() if ass[self.name] else F()
+        b = ass.get(self.name)
+        if b is None:
+            return self
+        else:
+            return T() if b else F()
 
     def eval(self, ass: TruthAssignment) -> bool:
         return ass[self.name]
 
-    def vars(self) -> Iterator[Var]:
-        yield self
+    def _collect_vars(self, add_to: Set[Var]):
+        return add_to.add(self)
 
     def precedence(self) -> int:
         return 99
@@ -199,8 +209,8 @@ class UnaryBoolOperation(BoolFormula):
 
         self.operand = operand
 
-    def vars(self) -> Iterator[Var]:
-        yield from self.operand.vars()
+    def _collect_vars(self, add_to: Set[Var]):
+        self.operand._collect_vars(add_to)
 
     def __len__(self):
         return 1 + len(self.operand)
@@ -260,9 +270,9 @@ class BinaryBoolOperation(BoolFormula):
         self.lhs_operand = lhs_operand
         self.rhs_operand = rhs_operand
 
-    def vars(self) -> Iterator[Var]:
-        yield from self.lhs_operand.vars()
-        yield from self.rhs_operand.vars()
+    def _collect_vars(self, add_to: Set[Var]):
+        self.lhs_operand._collect_vars(add_to)
+        self.rhs_operand._collect_vars(add_to)
 
     def __len__(self):
         return 1 + len(self.lhs_operand) + len(self.rhs_operand)
@@ -365,9 +375,9 @@ class CommutativeBoolOperation(BoolFormula):
         self.operands = tuple(sorted(flatten(operands), key=hash))
         assert len(self.operands) >= 2
 
-    def vars(self) -> Iterator[Var]:
+    def _collect_vars(self, add_to: Set[Var]):
         for op in self.operands:
-            yield from op.vars()
+            op._collect_vars(add_to)
 
     def __len__(self):
         return 1 + sum(map(len, self.operands))
