@@ -193,7 +193,7 @@ class Var(BoolFormula):
             return T() if b else F()
 
     def eval(self, ass: TruthAssignment) -> bool:
-        return ass[self.name]
+        return ass.get(self.name, False)
 
     def _collect_vars(self, add_to: Set[Var]):
         return add_to.add(self)
@@ -243,6 +243,8 @@ class Not(UnaryBoolOperation):
                 return F()
             case F():
                 return T()
+            case Implies(lhs, rhs):  # ~(lhs => rhs) <==> ~(~lhs | rhs) <==> lhs & ~rhs
+                return lhs & ~rhs
 
         return Not(self.operand.simplify())
 
@@ -298,18 +300,27 @@ class Implies(BinaryBoolOperation):
     __match_args__ = ("lhs_operand", "rhs_operand")
 
     def simplify(self) -> BoolFormula:
-        if self.lhs_operand == self.rhs_operand:
+        lhs = self.lhs_operand.simplify()
+        rhs = self.rhs_operand.simplify()
+
+        if lhs == rhs:
             return T()
 
-        match self.lhs_operand, self.rhs_operand:
+        match lhs, rhs:
             case F(), _:  # vacuous truth
                 return T()
+            case lhs, F():
+                return ~lhs
             case _, T():  # always true
                 return T()
-            case T(), F():  # F() can never be true
-                return F()
-
-        return Implies(self.lhs_operand.simplify(), self.rhs_operand.simplify())
+            case T(), rhs:
+                return rhs
+            case Not(p), Not(q):  # ~p => ~q <==> q => p
+                return q >> p
+            case Not(p), rhs:  # ~p => rhs <==> ~~p | rhs <==> p | rhs
+                return p | rhs
+            case _:
+                return lhs >> rhs
 
     def _cnf_step(self) -> BoolFormula:
         return (~self.lhs_operand | self.rhs_operand)._cnf_step()
@@ -344,16 +355,25 @@ class Equiv(BinaryBoolOperation):
     __match_args__ = ("lhs_operand", "rhs_operand")
 
     def simplify(self) -> BoolFormula:
-        if self.lhs_operand == self.rhs_operand:
+        lhs = self.lhs_operand.simplify()
+        rhs = self.rhs_operand.simplify()
+
+        if lhs == rhs:
             return T()
+        elif Not(lhs) == rhs or lhs == Not(rhs):
+            return F()
 
-        match self.lhs_operand, self.rhs_operand:
-            case T(), F():
-                return F()
-            case F(), T():
-                return F()
-
-        return Equiv(self.lhs_operand.simplify(), self.rhs_operand.simplify())
+        match lhs, rhs:
+            case lhs, T():
+                return lhs
+            case T(), rhs:
+                return rhs
+            case lhs, F():
+                return ~lhs
+            case F(), rhs:
+                return ~rhs
+            case _:
+                return lhs.eq(rhs)
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return Equiv(self.lhs_operand.assign_vars(ass), self.rhs_operand.assign_vars(ass))
@@ -444,7 +464,7 @@ class And(CommutativeBoolOperation):
         return all(op.eval(ass) for op in self.operands)
 
     def precedence(self) -> int:
-        return 3
+        return 2
 
     def __eq__(self, value: object) -> bool:
         return isinstance(value, And) and value.operands == self.operands
