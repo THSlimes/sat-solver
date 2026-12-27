@@ -19,7 +19,7 @@ if __name__ == "__main__":
 
     # solver = NaiveSolver()
     # solver = SmartSolver()
-    solver = SmarterSolver()
+    # solver = SmarterSolver()
 
     # f = a >> b
     # f = (a | b) & (b | c)
@@ -36,8 +36,5 @@ if __name__ == "__main__":
         print()
         form = gen_rand_formula(5, [a, b, c, d, e, f, g, h, i, j])
         print(form)
-        form_simpl = form.simplify_fully()
-        print(form_simpl)
-
-        for ass in solver.solutions(form):
-            print(ass)
+        form_simp = form.simplify_fully()
+        print(form_simp)

@@ -43,7 +43,7 @@ class BoolFormula:
         out = self
 
         while True:
-            new_out = out._cnf_step()
+            new_out = out.simplify_fully()._cnf_step()
             if new_out == out:
                 return out.simplify_fully()
 
@@ -243,19 +243,27 @@ class Not(UnaryBoolOperation):
                 return F()
             case F():
                 return T()
+            case And(ops):
+                return Or(map(Not, ops))
+            case Or(ops):
+                return And(map(Not, ops))
             case Implies(lhs, rhs):  # ~(lhs => rhs) <==> ~(~lhs | rhs) <==> lhs & ~rhs
                 return lhs & ~rhs
+            case Equiv(lhs, rhs):
+                return lhs.eq(~rhs)
 
         return Not(self.operand.simplify())
 
     def _cnf_step(self) -> BoolFormula:
-        match self.operand:
-            case And(ops):
-                return Or(Not(o) for o in ops)._cnf_step()
-            case Or(ops):
-                return And(Not(o) for o in ops)._cnf_step()
+        op = self.operand.to_cnf()
 
-        return Not(self.operand._cnf_step())
+        match op:
+            case And(ops):  # ~(f_0 & ... & f_n) <==> ~f_0 | ... | ~f_n
+                return Or(map(Not, ops))
+            case Or(ops):  # ~(f_0 | ... | f_n) <==> ~f_0 & ... & ~f_n
+                return And(map(Not, ops))
+            case _:
+                return Not(op)
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return Not(self.operand.assign_vars(ass))
@@ -323,7 +331,10 @@ class Implies(BinaryBoolOperation):
                 return lhs >> rhs
 
     def _cnf_step(self) -> BoolFormula:
-        return (~self.lhs_operand | self.rhs_operand)._cnf_step()
+        lhs = self.lhs_operand.to_cnf()
+        rhs = self.rhs_operand.to_cnf()
+
+        return ~lhs | rhs
 
     def assign_vars(self, ass: TruthAssignment) -> BoolFormula:
         return self.lhs_operand.assign_vars(ass) >> self.rhs_operand.assign_vars(ass)
@@ -379,7 +390,10 @@ class Equiv(BinaryBoolOperation):
         return Equiv(self.lhs_operand.assign_vars(ass), self.rhs_operand.assign_vars(ass))
 
     def _cnf_step(self) -> BoolFormula:
-        return ((self.lhs_operand >> self.rhs_operand) & (self.rhs_operand >> self.lhs_operand))._cnf_step()
+        lhs = self.lhs_operand.to_cnf()
+        rhs = self.rhs_operand.to_cnf()
+
+        return (lhs >> rhs) & (rhs >> lhs)
 
     def eval(self, ass: TruthAssignment) -> bool:
         return self.lhs_operand.eval(ass) == self.rhs_operand.eval(ass)
@@ -428,16 +442,21 @@ class And(CommutativeBoolOperation):
         for o in self.operands:
             o = o.simplify()
 
-            if isinstance(o, F):
-                return F()
+            match o:
+                case T():
+                    pass
+                case F():
+                    return F()
+                case And(ops):
+                    operands.update(ops)
+                case Or(ops) if any(op in self.operands for op in ops):
+                    pass
+                case _:
+                    operands.add(o)
 
             not_o = Not(o).simplify()
             if not_o in operands:
                 return F()
-            elif isinstance(o, And):
-                operands.update(o.operands)
-            elif not isinstance(o, T):
-                operands.add(o)
 
         if len(operands) == 0:
             return T()
@@ -449,7 +468,7 @@ class And(CommutativeBoolOperation):
     def _cnf_step(self) -> BoolFormula:
         clauses: List[BoolFormula] = []
         for o in self.operands:
-            cnf = o._cnf_step()
+            cnf = o.to_cnf()
             if isinstance(cnf, And):
                 clauses.extend(cnf.operands)
             else:
@@ -488,16 +507,21 @@ class Or(CommutativeBoolOperation):
         for o in self.operands:
             o = o.simplify()
 
-            if isinstance(o, T):
-                return T()
+            match o:
+                case T():
+                    return T()
+                case F():
+                    pass
+                case Or(ops):
+                    operands.update(ops)
+                case And(ops) if any(op in self.operands for op in ops):
+                    pass
+                case _:
+                    operands.add(o)
 
             not_o = Not(o).simplify()
             if not_o in operands:
                 return T()
-            elif isinstance(o, Or):
-                operands.update(o.operands)
-            elif not isinstance(o, F):
-                operands.add(o)
 
         if len(operands) == 0:
             return F()
@@ -507,8 +531,8 @@ class Or(CommutativeBoolOperation):
             return Or(operands)
 
     def _cnf_step(self) -> BoolFormula:
-        cnf_ops = [o._cnf_step() for o in self.operands]
-        conjunct_lists = [list(op.operands) if isinstance(op, And) else [op] for op in cnf_ops]
+        ops = [o.to_cnf() for o in self.operands]
+        conjunct_lists = [list(op.operands) if isinstance(op, And) else [op] for op in ops]
 
         clauses: List[BoolFormula] = []
         for combo in product(*conjunct_lists):
