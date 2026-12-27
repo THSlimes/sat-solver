@@ -1,6 +1,6 @@
-from model.bool_formula import Var
-from solving.solver import NaiveSolver, SmartSolver
-from util import dict_union
+from model.bool_formula import Var, as_true_set
+from solving.solver import NaiveSolver, SmartSolver, SmarterSolver
+from util import dict_union, include_exclude_subsets
 
 if __name__ == "__main__":
     a = Var("a")
@@ -14,22 +14,17 @@ if __name__ == "__main__":
     i = Var("i")
     j = Var("j")
 
-    solver = NaiveSolver()
-    solver = SmartSolver()
+    # solver = NaiveSolver()
+    # solver = SmartSolver()
+    solver = SmarterSolver()
 
-    # f = a >> b
-    f = (a | b) & (b | c)
+    f = a >> b
+    # f = (a | b) & (b | c)
     # f = a.eq(b)
     # f = ((a & b & True) >> c).eq(d) | e | False
     # f = ((a & b) >> (c | ~d)).eq((e & f & ~g) | (h >> (i | j)))
     # f = (a | b) & (b | c) & (d | e)
     print(f)
 
-    f = f.simplify_fully()
-    print(f)
-
-    f = f.to_cnf()
-    print(f)
-
     for ass in solver.solutions(f):
-        print(ass)
+        print(as_true_set(ass))

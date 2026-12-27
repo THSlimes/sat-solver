@@ -6,6 +6,22 @@ from util import flatten
 TruthAssignment = Mapping[str, bool]
 
 
+def are_consistent(assignments: Iterable[TruthAssignment]) -> bool:
+    total_ass: TruthAssignment = {}
+
+    for ass in assignments:
+        for n in total_ass:
+            if ass.get(n) != total_ass[n]:
+                return False
+        total_ass.update(ass)
+
+    return True
+
+
+def as_true_set(ass: TruthAssignment) -> Set[str]:
+    return set(filter(ass.get, ass))
+
+
 class BoolFormula:
     def simplify(self) -> BoolFormula:
         return self
