@@ -419,7 +419,12 @@ class And(CommutativeBoolOperation):
             elif not isinstance(o, T):
                 operands.add(o)
 
-        return operands.pop() if len(operands) == 1 else And(operands)
+        if len(operands) == 0:
+            return T()
+        elif len(operands) == 1:
+            return operands.pop()
+        else:
+            return And(operands)
 
     def _cnf_step(self) -> BoolFormula:
         clauses: List[BoolFormula] = []
@@ -474,7 +479,12 @@ class Or(CommutativeBoolOperation):
             elif not isinstance(o, F):
                 operands.add(o)
 
-        return operands.pop() if len(operands) == 1 else Or(operands)
+        if len(operands) == 0:
+            return F()
+        elif len(operands) == 1:
+            return operands.pop()
+        else:
+            return Or(operands)
 
     def _cnf_step(self) -> BoolFormula:
         cnf_ops = [o._cnf_step() for o in self.operands]
