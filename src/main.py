@@ -1,6 +1,8 @@
-from model.bool_formula import Var, as_true_set
-from solving.solver import NaiveSolver, SmartSolver, SmarterSolver
-from util import dict_union, include_exclude_subsets
+from src.model.bool_formula import Var, as_true_set
+from src.solving.smarter_solver import SmarterSolver
+from src.solving.smart_solver import SmartSolver
+from src.solving.naive_solver import NaiveSolver
+from src.util import dict_union, include_exclude_subsets
 
 if __name__ == "__main__":
     a = Var("a")

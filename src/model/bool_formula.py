@@ -1,7 +1,7 @@
 from typing import Iterable, List, Mapping, Set
 from itertools import product
 
-from util import flatten
+from src.util import flatten
 
 TruthAssignment = Mapping[str, bool]
 
